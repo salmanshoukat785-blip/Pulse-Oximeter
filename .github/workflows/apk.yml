@@ -1,0 +1,84 @@
+name: Build APK from ZIP
+
+on:
+  push:
+    paths: ['**.zip', '**.ZIP']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Latest zip extract
+        run: |
+          best=""; best_t=0
+          while IFS= read -r -d '' f; do
+            t=$(git log -1 --format=%ct -- "$f"); t=${t:-0}
+            if [ "$t" -ge "$best_t" ]; then best_t=$t; best=$f; fi
+          done < <(git ls-files -z -- '*.zip' '*.ZIP')
+          if [ -z "$best" ]; then echo "::error::Repo mein koi zip nahi mili"; exit 1; fi
+          echo "Zip: $best"
+          mkdir "$RUNNER_TEMP/src"
+          unzip -q "$best" -d "$RUNNER_TEMP/src"
+          s=$(find "$RUNNER_TEMP/src" \( -name settings.gradle.kts -o -name settings.gradle \) -not -path '*/__MACOSX/*' | awk '{ print length, $0 }' | sort -n | head -1 | cut -d' ' -f2-)
+          if [ -z "$s" ]; then echo "::error::Zip mein Android project nahi mila"; exit 1; fi
+          echo "PROJECT=$(dirname "$s")" >> "$GITHUB_ENV"
+
+      - name: Permanent signature
+        run: |
+          key="$RUNNER_TEMP/release.p12"
+          echo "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" | base64 -d > "$key"
+          f="$PROJECT/app/build.gradle.kts"
+          if [ ! -f "$f" ]; then echo "::error::app/build.gradle.kts nahi mili"; exit 1; fi
+          sed -i -E "s/versionCode *= *[0-9]+/versionCode = $((GITHUB_RUN_NUMBER + 100))/" "$f"
+          printf '\nandroid { signingConfigs.getByName("debug") { storeFile = file("%s"); storePassword = "hzLi9Gsh852RG9EeZ4JRBD9h"; keyAlias = "pulseoximeter"; keyPassword = "hzLi9Gsh852RG9EeZ4JRBD9h" } }\n' "$key" >> "$f"
+
+      - name: APK build
+        run: |
+          set -o pipefail
+          gradle -p "$PROJECT" :app:assembleDebug --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Error summary
+        if: failure()
+        run: |
+          {
+            echo "## Build fail hui. Ye errors Claude ko bhej do:"
+            echo '```'
+            if [ -f "$RUNNER_TEMP/build.log" ]; then
+              grep -E -A4 '^e: |error:|What went wrong' "$RUNNER_TEMP/build.log" | head -150
+            else
+              echo "Build start hone se pehle error aaya, upar wala red step dekho."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: APK publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk=$(find "$PROJECT/app/build/outputs/apk/debug" -name '*.apk' | head -1)
+          out="$RUNNER_TEMP/PulseOximeter-$GITHUB_RUN_NUMBER.apk"
+          cp "$apk" "$out"
+          gh release create "apk-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" "$out" \
+            --title "Pulse Oximeter APK #$GITHUB_RUN_NUMBER" --notes "Neeche .apk file download karo." --latest
+            
